@@ -71,6 +71,7 @@ class SentimentAnalysisRun(models.Model):
     window_step = models.IntegerField(default=0)
     works_count = models.IntegerField(default=0)
     results_count = models.IntegerField(default=0)
+    filters_snapshot = models.JSONField(default=dict, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="completed")
     error_message = models.TextField(blank=True)
 

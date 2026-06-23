@@ -18,7 +18,6 @@ const fragmentLoadingByWorkId = ref({})
 const fragmentErrorsByWorkId = ref({})
 const fragmentSavingByKey = ref({})
 const selectedWorkIds = ref(new Set())
-const chartFilters = ref([])
 const selectedXAxis = ref("year")
 const selectedMetric = ref("work_distribution")
 const selectedChartType = ref("stacked_bar")
@@ -33,26 +32,18 @@ let chartInstance = null
 const runId = computed(() => route.params.runId)
 const resultsPageSize = 50
 
-const filterableFields = [
+const xAxisFields = [
   { key: "year", label: "Год" },
-  { key: "date", label: "Дата" },
   { key: "recipient", label: "Адресат" },
   { key: "place", label: "Место" },
   { key: "genre", label: "Жанр" },
   { key: "author", label: "Автор" },
-]
-const xAxisFields = [
-  ...filterableFields.filter((field) => field.key !== "date"),
 ]
 const metricOptions = [
   { key: "work_distribution", label: "Количество документов с определенной оценкой" },
   { key: "fragment_distribution", label: "Количество фрагментов с определенной оценкой" },
   { key: "work_mean_score", label: "Средняя оценка документов" },
   { key: "fragment_mean_score", label: "Средняя оценка фрагментов" },
-]
-const filterModeOptions = [
-  { key: "include", label: "=" },
-  { key: "exclude", label: "≠" },
 ]
 const chartTypeOptions = computed(() => {
   return [
@@ -61,17 +52,7 @@ const chartTypeOptions = computed(() => {
     { key: "area", label: "Области" },
   ]
 })
-const filteredSummary = computed(() => {
-  return summary.value.filter((item) => {
-    return chartFilters.value.every((filterRow) => {
-      if (!filterRow.field || !filterRow.value) return true
-
-      const matches = getFieldValue(item, filterRow.field) === filterRow.value
-
-      return filterRow.mode === "exclude" ? !matches : matches
-    })
-  })
-})
+const filteredSummary = computed(() => summary.value)
 const visibleSummary = computed(() => {
   if (!focusedChartGroupLabel.value) return filteredSummary.value
 
@@ -172,6 +153,17 @@ const workTotals = computed(() => {
   })
 
   return totalsByWork
+})
+const runFiltersSnapshot = computed(() => {
+  const snapshot = run.value?.filters_snapshot
+
+  return snapshot && typeof snapshot === "object" ? snapshot : {}
+})
+const runSelectionMode = computed(() => runFiltersSnapshot.value.mode || "")
+const runAppliedFilters = computed(() => {
+  return Array.isArray(runFiltersSnapshot.value.filters)
+    ? runFiltersSnapshot.value.filters
+    : []
 })
 
 const sentimentLabels = {
@@ -279,29 +271,6 @@ function getFieldValue(item, field) {
 
 function getFieldDisplayValue(item, field) {
   return getFieldValue(item, field) || "Без значения"
-}
-
-function filterValueOptions(field) {
-  if (!field) return []
-
-  return [...new Set(summary.value.map((item) => getFieldValue(item, field)).filter(Boolean))]
-    .sort(compareLabels)
-}
-
-function addChartFilter() {
-  chartFilters.value = [
-    ...chartFilters.value,
-    { id: Date.now() + Math.random(), field: "year", mode: "include", value: "" },
-  ]
-}
-
-function removeChartFilter(filterId) {
-  chartFilters.value = chartFilters.value.filter((filterRow) => filterRow.id !== filterId)
-}
-
-function updateChartFilterField(filterRow, field) {
-  filterRow.field = field
-  filterRow.value = ""
 }
 
 function toggleWorkSelection(originalWorkId) {
@@ -829,7 +798,6 @@ watch(runId, () => {
   expandedWorkIds.value = new Set()
   selectedWorkIds.value = new Set()
   initialCompletedSelectionApplied.value = false
-  chartFilters.value = []
   disposeEcharts()
   fragmentsByWorkId.value = {}
   fragmentLoadingByWorkId.value = {}
@@ -842,10 +810,10 @@ watch(selectedMetric, () => {
   selectedChartType.value = chartTypeOptions.value[0]?.key || "stacked_bar"
 })
 
-watch([selectedXAxis, chartFilters], () => {
+watch(selectedXAxis, () => {
   clearChartGroupFocus()
   resultsCurrentPage.value = 1
-}, { deep: true })
+})
 
 watch([focusedChartGroupLabel, focusedChartSentimentLabel], () => {
   resultsCurrentPage.value = 1
@@ -947,6 +915,41 @@ onUnmounted(() => {
           </div>
         </section>
 
+        <section class="mb-6 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+          <div class="border-b border-slate-200 px-5 py-4">
+            <h2 class="text-lg font-semibold text-slate-900">
+              Фильтры выборки
+            </h2>
+            <p v-if="runSelectionMode === 'manual'" class="mt-1 text-sm text-slate-600">
+              Для анализа документы были выбраны вручную.
+            </p>
+            <p
+              v-else-if="runSelectionMode === 'all_filtered'"
+              class="mt-1 text-sm text-slate-600"
+            >
+              Использованы все документы, соответствовавшие указанным фильтрам.
+            </p>
+            <p v-else class="mt-1 text-sm text-slate-600">
+              Для этого запуска сведения о фильтрах не сохранялись.
+            </p>
+          </div>
+
+          <dl v-if="runAppliedFilters.length" class="divide-y divide-slate-200">
+            <div
+              v-for="(filterItem, index) in runAppliedFilters"
+              :key="`${filterItem.field}-${filterItem.operator}-${filterItem.value}-${index}`"
+              class="grid gap-1 px-5 py-3 sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:gap-4"
+            >
+              <dt class="text-sm font-medium text-slate-600">
+                {{ filterItem.label }}
+              </dt>
+              <dd class="text-sm text-slate-900">
+                {{ filterItem.operator }} {{ filterItem.value }}
+              </dd>
+            </div>
+          </dl>
+        </section>
+
         <section class="mb-6 rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
           <div class="border-b border-slate-200 px-5 py-4">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -962,71 +965,6 @@ onUnmounted(() => {
           </div>
 
           <div class="space-y-5 p-5">
-            <div class="space-y-3">
-              <div
-                v-for="filterRow in chartFilters"
-                :key="filterRow.id"
-                class="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)_minmax(0,1fr)_auto]"
-              >
-                <select
-                  :value="filterRow.field"
-                  class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-slate-900 outline-none focus:border-slate-500"
-                  @change="updateChartFilterField(filterRow, $event.target.value)"
-                >
-                  <option
-                    v-for="field in filterableFields"
-                    :key="field.key"
-                    :value="field.key"
-                  >
-                    {{ field.label }}
-                  </option>
-                </select>
-
-                <select
-                  v-model="filterRow.mode"
-                  class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-slate-900 outline-none focus:border-slate-500"
-                >
-                  <option
-                    v-for="modeOption in filterModeOptions"
-                    :key="modeOption.key"
-                    :value="modeOption.key"
-                  >
-                    {{ modeOption.label }}
-                  </option>
-                </select>
-
-                <select
-                  v-model="filterRow.value"
-                  class="w-full rounded-xl border border-slate-300 bg-white px-4 py-2 text-slate-900 outline-none focus:border-slate-500"
-                >
-                  <option value="">Любое значение</option>
-                  <option
-                    v-for="value in filterValueOptions(filterRow.field)"
-                    :key="value"
-                    :value="value"
-                  >
-                    {{ value }}
-                  </option>
-                </select>
-
-                <button
-                  type="button"
-                  @click="removeChartFilter(filterRow.id)"
-                  class="rounded-xl border border-red-200 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
-                >
-                  Удалить
-                </button>
-              </div>
-
-              <button
-                type="button"
-                @click="addChartFilter"
-                class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-              >
-                Добавить фильтр
-              </button>
-            </div>
-
             <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)]">
               <div>
                 <label class="mb-1 block text-sm font-medium text-slate-700">

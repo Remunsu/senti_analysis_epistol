@@ -171,6 +171,7 @@ class SentimentAnalysisRunSerializer(serializers.ModelSerializer):
             "window_step",
             "works_count",
             "results_count",
+            "filters_snapshot",
             "status",
             "error_message",
             "created_at",

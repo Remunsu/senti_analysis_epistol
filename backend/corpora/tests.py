@@ -8,6 +8,7 @@ from django.test import SimpleTestCase
 from lxml import etree
 
 from .api import (
+    SentimentRunMixin,
     SentimentSummaryMixin,
     WorkFilterMixin,
     delete_volume_and_files,
@@ -245,6 +246,60 @@ class PdfPageMappingTests(SimpleTestCase):
         volume = SimpleNamespace(pdf_page_offset=5, pdf_extra_pages="10,14,18")
 
         self.assertEqual(get_corrected_pdf_page(20, volume), 28)
+
+
+class SentimentRunFilterSnapshotTests(SimpleTestCase):
+    def test_manual_selection_snapshot_has_no_filters(self):
+        snapshot = SentimentRunMixin().build_filters_snapshot({
+            "all_filtered": False,
+            "filters_query": "genre=письмо",
+        })
+
+        self.assertEqual(snapshot, {
+            "mode": "manual",
+            "filters": [],
+        })
+
+    def test_filtered_selection_snapshot_formats_applied_filters(self):
+        snapshot = SentimentRunMixin().build_filters_snapshot({
+            "all_filtered": True,
+            "filters_query": (
+                "search=Ломоносов"
+                "&genre=письмо"
+                "&language_exclude=de"
+                "&date_range=1750..1760"
+            ),
+        })
+
+        self.assertEqual(snapshot, {
+            "mode": "all_filtered",
+            "filters": [
+                {
+                    "field": "search",
+                    "label": "Поиск",
+                    "operator": "содержит",
+                    "value": "Ломоносов",
+                },
+                {
+                    "field": "genre",
+                    "label": "Жанр",
+                    "operator": "=",
+                    "value": "письмо",
+                },
+                {
+                    "field": "language",
+                    "label": "Язык",
+                    "operator": "≠",
+                    "value": "de",
+                },
+                {
+                    "field": "date",
+                    "label": "Дата",
+                    "operator": "=",
+                    "value": "1750 - 1760",
+                },
+            ],
+        })
 
 
 class SentimentAnalyzerTests(SimpleTestCase):

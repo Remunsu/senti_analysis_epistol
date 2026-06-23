@@ -707,6 +707,17 @@ class SentimentRunMixin(WorkFilterMixin):
     default_min_segment_size = DEFAULT_MIN_SEGMENT_SIZE
     default_max_segment_size = DEFAULT_MAX_SEGMENT_SIZE
     max_runs_per_user = 5
+    filter_labels = {
+        "search": "Поиск",
+        "volume": "Том",
+        "author": "Автор",
+        "recipient": "Адресат",
+        "genre": "Жанр",
+        "language": "Язык",
+        "place": "Место",
+        "date": "Дата",
+        "number": "Номер",
+    }
 
     def get_selected_work_ids(self, data):
         queryset = Work.objects.exclude(plain_text="")
@@ -740,7 +751,98 @@ class SentimentRunMixin(WorkFilterMixin):
 
         return SentimentAnalysisRun.objects.filter(user=user).count() < self.max_runs_per_user
 
-    def create_run(self, user, work_ids, segment_size, max_segment_size=None, window_step=0):
+    def build_filters_snapshot(self, data):
+        if not data.get("all_filtered"):
+            return {
+                "mode": "manual",
+                "filters": [],
+            }
+
+        params = QueryDict(data.get("filters_query", ""), mutable=False)
+        raw_filters = []
+        volume_ids = set()
+
+        for parameter, values in params.lists():
+            if parameter in {"page", "ordering"}:
+                continue
+
+            if parameter == "search":
+                raw_filters.extend({
+                    "field": "search",
+                    "label": self.filter_labels["search"],
+                    "operator": "содержит",
+                    "value": value,
+                } for value in values if value)
+                continue
+
+            excluded = parameter.endswith("_exclude")
+            normalized_parameter = parameter.removesuffix("_exclude") if excluded else parameter
+            is_range = normalized_parameter.endswith("_range")
+            field = normalized_parameter.removesuffix("_range") if is_range else normalized_parameter
+
+            if field not in self.filter_labels:
+                continue
+
+            for value in values:
+                if not value:
+                    continue
+
+                raw_filters.append({
+                    "field": field,
+                    "label": self.filter_labels[field],
+                    "operator": "≠" if excluded else "=",
+                    "value": self.format_snapshot_filter_value(value, is_range),
+                    "raw_value": value,
+                })
+
+                if field == "volume" and str(value).isdigit():
+                    volume_ids.add(int(value))
+
+        volume_labels = {
+            str(volume.id): volume.title_short or volume.title or f"Том {volume.id}"
+            for volume in Volume.objects.filter(id__in=volume_ids)
+        }
+
+        for filter_item in raw_filters:
+            if filter_item["field"] == "volume":
+                filter_item["value"] = volume_labels.get(
+                    str(filter_item["raw_value"]),
+                    filter_item["value"],
+                )
+
+            filter_item.pop("raw_value", None)
+
+        return {
+            "mode": "all_filtered",
+            "filters": raw_filters,
+        }
+
+    def format_snapshot_filter_value(self, value, is_range):
+        if not is_range:
+            return str(value)
+
+        from_value, _, to_value = str(value).partition("..")
+
+        if from_value and to_value:
+            return f"{from_value} - {to_value}"
+
+        if from_value:
+            return f"от {from_value}"
+
+        if to_value:
+            return f"до {to_value}"
+
+        return ""
+
+    def create_run(
+        self,
+        user,
+        work_ids,
+        segment_size,
+        max_segment_size=None,
+        window_step=0,
+        filters_snapshot=None,
+    ):
         return SentimentAnalysisRun.objects.create(
             user=user if user.is_authenticated else None,
             model_kind="rubert",
@@ -749,6 +851,7 @@ class SentimentRunMixin(WorkFilterMixin):
             max_segment_size=max_segment_size,
             window_step=window_step,
             works_count=len(work_ids),
+            filters_snapshot=filters_snapshot or {},
             status="running",
         )
 
@@ -803,6 +906,7 @@ class SentimentAnalysisView(SentimentRunMixin, APIView):
                 segment_size=min_segment_size,
                 max_segment_size=max_segment_size,
                 window_step=0,
+                filters_snapshot=self.build_filters_snapshot(request.data),
             )
         except Exception as exc:
             return Response(
