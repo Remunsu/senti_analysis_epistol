@@ -1,6 +1,8 @@
 import importlib.util
+import logging
 import os
 from pathlib import Path
+from queue import Empty, Queue
 import socket
 import sys
 import threading
@@ -8,13 +10,18 @@ import time
 import webbrowser
 
 
+IS_FROZEN = bool(getattr(sys, "frozen", False))
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", SOURCE_ROOT))
-INSTALL_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else SOURCE_ROOT
-BACKEND_DIR = SOURCE_ROOT / "backend"
+INSTALL_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else SOURCE_ROOT
+BACKEND_DIR = RESOURCE_ROOT / "backend" if IS_FROZEN else SOURCE_ROOT / "backend"
+SINGLE_INSTANCE_HANDLE = None
 
 
 def get_app_data_dir():
+    if IS_FROZEN:
+        return INSTALL_DIR / "data"
+
     if sys.platform == "win32":
         base_dir = Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     elif sys.platform == "darwin":
@@ -23,6 +30,45 @@ def get_app_data_dir():
         base_dir = Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local" / "share"))
 
     return base_dir / "SentimentAnalysis"
+
+
+def configure_logging(app_data_dir):
+    logs_dir = app_data_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        filename=logs_dir / "application.log",
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+
+
+def acquire_single_instance():
+    global SINGLE_INSTANCE_HANDLE
+
+    if sys.platform != "win32":
+        return True
+
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, "Local\\SentimentAnalysisDesktopApp")
+
+    if not handle:
+        raise OSError("Не удалось создать блокировку приложения")
+
+    if kernel32.GetLastError() == 183:
+        kernel32.CloseHandle(handle)
+        ctypes.windll.user32.MessageBoxW(
+            0,
+            "Приложение уже запущено.",
+            "Sentiment Analysis",
+            0x40,
+        )
+        return False
+
+    SINGLE_INSTANCE_HANDLE = handle
+
+    return True
 
 
 def get_free_port():
@@ -43,16 +89,14 @@ def wait_for_server(port, timeout=20):
     raise RuntimeError("Локальный сервер не запустился")
 
 
-def prepare_django():
+def prepare_django(app_data_dir):
     sys.path.insert(0, str(BACKEND_DIR))
     from dotenv import load_dotenv
 
     load_dotenv(BACKEND_DIR / ".env")
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
-    os.environ.setdefault("APP_DATA_DIR", str(get_app_data_dir()))
+    os.environ["APP_DATA_DIR"] = str(app_data_dir)
     os.environ.setdefault("FRONTEND_DIST", str(RESOURCE_ROOT / "frontend" / "dist"))
-    os.environ.setdefault("SENTIMENT_MODEL_PATH", str(INSTALL_DIR / "models" / "sentiment"))
-    os.environ.setdefault("RECIPIENT_GLINER_MODEL_PATH", str(INSTALL_DIR / "models" / "gliner"))
     os.environ.setdefault("DEBUG", "False")
 
     import django
@@ -74,6 +118,96 @@ def run_server(port):
     from waitress import serve
 
     serve(application, host="127.0.0.1", port=port, threads=4)
+
+
+def ensure_local_models(app_data_dir):
+    try:
+        from model_manager import configure_model_environment, ensure_models, models_are_ready
+    except ImportError:
+        from scripts.model_manager import (
+            configure_model_environment,
+            ensure_models,
+            models_are_ready,
+        )
+
+    paths = configure_model_environment(app_data_dir)
+
+    if models_are_ready(paths):
+        return
+
+    if sys.platform == "win32":
+        try:
+            download_models_with_window(paths, ensure_models)
+            return
+        except ImportError:
+            pass
+
+    ensure_models(paths, progress=lambda message: print(message, flush=True))
+
+
+def download_models_with_window(paths, ensure_models):
+    import tkinter as tk
+    from tkinter import ttk
+
+    root = tk.Tk()
+    root.title("Подготовка Sentiment Analysis")
+    root.geometry("520x190")
+    root.resizable(False, False)
+    root.protocol("WM_DELETE_WINDOW", lambda: None)
+
+    frame = ttk.Frame(root, padding=24)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text="Первоначальная настройка", font=("Segoe UI", 14, "bold")).pack(
+        anchor="w"
+    )
+    status = tk.StringVar(value="Подготовка загрузки моделей...")
+    ttk.Label(frame, textvariable=status, wraplength=460).pack(anchor="w", pady=(14, 12))
+    progress_bar = ttk.Progressbar(frame, mode="indeterminate")
+    progress_bar.pack(fill="x")
+    progress_bar.start(12)
+    ttk.Label(
+        frame,
+        text="Это требуется только при первом запуске. Не закрывайте приложение.",
+    ).pack(anchor="w", pady=(12, 0))
+
+    events = Queue()
+
+    def report(message):
+        events.put(("progress", message))
+
+    def download():
+        try:
+            ensure_models(paths, progress=report)
+            events.put(("done", None))
+        except Exception as error:
+            events.put(("error", error))
+
+    threading.Thread(target=download, name="model-downloader", daemon=True).start()
+    result = {"error": None}
+
+    def process_events():
+        try:
+            while True:
+                event, value = events.get_nowait()
+                if event == "progress":
+                    status.set(value)
+                elif event == "done":
+                    progress_bar.stop()
+                    root.destroy()
+                    return
+                elif event == "error":
+                    result["error"] = value
+                    progress_bar.stop()
+                    root.destroy()
+                    return
+        except Empty:
+            root.after(100, process_events)
+
+    root.after(100, process_events)
+    root.mainloop()
+
+    if result["error"]:
+        raise result["error"]
 
 
 def native_webview_available():
@@ -100,7 +234,14 @@ def open_in_browser(url, server_thread):
 
 
 def main():
-    prepare_django()
+    if not acquire_single_instance():
+        return
+
+    app_data_dir = get_app_data_dir()
+    app_data_dir.mkdir(parents=True, exist_ok=True)
+    configure_logging(app_data_dir)
+    ensure_local_models(app_data_dir)
+    prepare_django(app_data_dir)
     port = get_free_port()
     server_thread = threading.Thread(
         target=run_server,
@@ -136,5 +277,23 @@ def main():
         open_in_browser(url, server_thread)
 
 
+def show_fatal_error(error):
+    message = f"Не удалось запустить приложение.\n\n{error}"
+    logging.exception("Application startup failed", exc_info=error)
+    print(message)
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(0, message, "Sentiment Analysis", 0x10)
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        show_fatal_error(error)
+        raise SystemExit(1)

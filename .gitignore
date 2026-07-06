@@ -9,6 +9,9 @@ models/
 database.sqlite3
 db.sqlite3
 local_data/
+.build-venv/
+build/
+installer-dist/
 
 # Logs
 logs

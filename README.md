@@ -37,15 +37,23 @@ cd ..
 
 ## Модели
 
-Модели по умолчанию должны находиться в следующих папках:
+При запуске локального приложения недостающие модели скачиваются автоматически:
+
+- анализ тональности: `mark-y/rubert-base-cased-russian-sentiment`;
+- распознавание адресатов: `urchade/gliner_multi-v2.1`;
+- tokenizer GLiNER: `microsoft/mdeberta-v3-base`.
+
+Модели сохраняются рядом с остальными пользовательскими данными:
 
 ```text
-models/
-├─ sentiment/
-└─ gliner/
+data/models/
+├─ rubert-base-cased-russian-sentiment/
+└─ gliner_multi-v2.1/
 ```
 
-Их можно скачать из папки `backend`:
+Загрузка возобновляется средствами Hugging Face, а полностью скачанные модели повторно не загружаются. Для публичных репозиториев токен не нужен. При необходимости его можно указать в переменной `HF_TOKEN`.
+
+Для разработки модели можно скачать вручную:
 
 ```bash
 cd backend
@@ -54,12 +62,12 @@ python - <<'PY'
 from huggingface_hub import snapshot_download
 
 snapshot_download(
-    repo_id="seara/rubert-base-cased-russian-sentiment",
-    local_dir="../models/sentiment",
+    repo_id="mark-y/rubert-base-cased-russian-sentiment",
+    local_dir="../models/rubert-base-cased-russian-sentiment",
 )
 snapshot_download(
     repo_id="urchade/gliner_multi-v2.1",
-    local_dir="../models/gliner",
+    local_dir="../models/gliner_multi-v2.1",
 )
 PY
 ```
@@ -71,7 +79,7 @@ python - <<'PY'
 from transformers import AutoTokenizer
 
 AutoTokenizer.from_pretrained("microsoft/mdeberta-v3-base").save_pretrained(
-    "../models/gliner"
+    "../models/gliner_multi-v2.1"
 )
 PY
 ```
@@ -121,7 +129,58 @@ python scripts/dev.py
 - Linux: `~/.local/share/SentimentAnalysis`;
 - macOS: `~/Library/Application Support/SentimentAnalysis`.
 
+В установленной Windows-версии программа и данные находятся внутри одного каталога:
+
+```text
+%LOCALAPPDATA%\Programs\SentimentAnalysis\
+├─ SentimentAnalysis.exe
+├─ _internal\
+└─ data\
+   ├─ database.sqlite3
+   ├─ media\
+   ├─ models\
+   └─ logs\application.log
+```
+
 Для резервной копии достаточно скопировать эту папку.
+
+## Сборка установщика Windows
+
+Сборка выполняется в 64-битной Windows. Потребуются:
+
+- Python 3.12, доступный через `py -3.12`;
+- Node.js 20.19 или новее;
+- Inno Setup 6.
+
+Из PowerShell в корне проекта выполните:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
+```
+
+Сценарий автоматически:
+
+1. создаёт отдельное окружение `.build-venv`;
+2. устанавливает CPU-версию PyTorch и остальные зависимости;
+3. собирает Vue frontend;
+4. формирует приложение через PyInstaller в режиме `onedir`;
+5. создаёт установщик Inno Setup.
+
+Готовый файл появится здесь:
+
+```text
+installer-dist\SentimentAnalysisSetup.exe
+```
+
+Сборку также можно запустить на GitHub во вкладке **Actions**, выбрав workflow **Windows installer** и нажав **Run workflow**. Готовый установщик появится в разделе **Artifacts** выполненного задания. Workflow автоматически запускается и для тегов вида `v1.0.0`.
+
+Чтобы проверить сборку без создания установщика:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1 -SkipInstaller
+```
+
+После установки пользователь запускает приложение одним ярлыком. При первом запуске появляется окно загрузки моделей; затем создаётся SQLite-база и открывается основной интерфейс. Для первоначальной загрузки требуется интернет. Созданная папка `data` не удаляется при обычном обновлении или переустановке приложения.
 
 При обычном запуске `manage.py` без launcher используется `backend/database.sqlite3` и `backend/media`. Путь можно переопределить переменной `APP_DATA_DIR`.
 
