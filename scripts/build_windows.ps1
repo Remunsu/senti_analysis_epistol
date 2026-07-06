@@ -16,16 +16,16 @@ function Invoke-Checked {
 
     & $FilePath @CommandArguments
     if ($LASTEXITCODE -ne 0) {
-        throw "Команда завершилась с кодом ${LASTEXITCODE}: $FilePath $CommandArguments"
+        throw "Command failed with exit code ${LASTEXITCODE}: $FilePath $CommandArguments"
     }
 }
 
 if ($env:OS -ne "Windows_NT") {
-    throw "Windows-сборку необходимо выполнять в Windows."
+    throw "The Windows build must run on Windows."
 }
 
 if (-not (Test-Path $Python)) {
-    Write-Host "Создание окружения сборки на Python 3.12..."
+    Write-Host "Creating the Python 3.12 build environment..."
     if ($BasePython) {
         Invoke-Checked $BasePython @("-m", "venv", $BuildVenv)
     }
@@ -34,10 +34,10 @@ if (-not (Test-Path $Python)) {
     }
 }
 
-Invoke-Checked $Python @("-c", "import sys; assert sys.version_info[:2] == (3, 12), 'Для сборки требуется Python 3.12'")
+Invoke-Checked $Python @("-c", "import sys; assert sys.version_info[:2] == (3, 12), 'Python 3.12 is required for the build'")
 Invoke-Checked $Python @("-m", "pip", "install", "--upgrade", "pip")
 
-Write-Host "Установка CPU-версии PyTorch..."
+Write-Host "Installing the CPU version of PyTorch..."
 Invoke-Checked $Python @(
     "-m", "pip", "install", "torch",
     "--index-url", "https://download.pytorch.org/whl/cpu"
@@ -48,7 +48,7 @@ Invoke-Checked $Python @(
     "-r", (Join-Path $Root "packaging\windows\requirements-build.txt")
 )
 
-Write-Host "Сборка frontend..."
+Write-Host "Building the frontend..."
 Push-Location (Join-Path $Root "frontend")
 try {
     Invoke-Checked "npm.cmd" @("ci")
@@ -58,7 +58,7 @@ finally {
     Pop-Location
 }
 
-Write-Host "Сборка приложения PyInstaller..."
+Write-Host "Building the application with PyInstaller..."
 Push-Location $Root
 try {
     Invoke-Checked $Python @(
@@ -71,7 +71,7 @@ finally {
 }
 
 if ($SkipInstaller) {
-    Write-Host "Готово: dist\SentimentAnalysis\SentimentAnalysis.exe"
+    Write-Host "Done: dist\SentimentAnalysis\SentimentAnalysis.exe"
     exit 0
 }
 
@@ -83,9 +83,9 @@ $IsccCandidates = @(
 
 $Iscc = $IsccCandidates | Select-Object -First 1
 if (-not $Iscc) {
-    throw "Inno Setup 6 не найден. Установите его или запустите сборку с -SkipInstaller."
+    throw "Inno Setup 6 was not found. Install it or use -SkipInstaller."
 }
 
-Write-Host "Создание установщика..."
+Write-Host "Creating the installer..."
 Invoke-Checked $Iscc @((Join-Path $Root "packaging\windows\SentimentAnalysis.iss"))
-Write-Host "Готово: installer-dist\SentimentAnalysisSetup.exe"
+Write-Host "Done: installer-dist\SentimentAnalysisSetup.exe"
