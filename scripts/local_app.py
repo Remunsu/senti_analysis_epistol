@@ -16,6 +16,7 @@ RESOURCE_ROOT = Path(getattr(sys, "_MEIPASS", SOURCE_ROOT))
 INSTALL_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else SOURCE_ROOT
 BACKEND_DIR = RESOURCE_ROOT / "backend" if IS_FROZEN else SOURCE_ROOT / "backend"
 SINGLE_INSTANCE_HANDLE = None
+RUNTIME_STREAM = None
 
 
 def get_app_data_dir():
@@ -40,6 +41,27 @@ def configure_logging(app_data_dir):
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+
+
+def configure_standard_streams(app_data_dir):
+    global RUNTIME_STREAM
+
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+
+    logs_dir = app_data_dir / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    RUNTIME_STREAM = (logs_dir / "runtime.log").open(
+        "a",
+        encoding="utf-8",
+        buffering=1,
+    )
+
+    if sys.stdout is None:
+        sys.stdout = RUNTIME_STREAM
+
+    if sys.stderr is None:
+        sys.stderr = RUNTIME_STREAM
 
 
 def acquire_single_instance():
@@ -239,6 +261,7 @@ def main():
 
     app_data_dir = get_app_data_dir()
     app_data_dir.mkdir(parents=True, exist_ok=True)
+    configure_standard_streams(app_data_dir)
     configure_logging(app_data_dir)
     ensure_local_models(app_data_dir)
     prepare_django(app_data_dir)
@@ -279,7 +302,10 @@ def main():
 
 def show_fatal_error(error):
     message = f"Не удалось запустить приложение.\n\n{error}"
-    logging.exception("Application startup failed", exc_info=error)
+    logging.error(
+        "Application startup failed",
+        exc_info=(type(error), error, error.__traceback__),
+    )
     print(message)
 
     if sys.platform == "win32":
