@@ -1,8 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from "vue"
 import { RouterLink } from "vue-router"
-import { API_BASE_URL, readApiResponse } from "../api"
-import { authFetch, fetchAuthStatus, isAuthenticated } from "../auth"
+import { API_BASE_URL, apiFetch, readApiResponse } from "../api"
 
 const runs = ref([])
 const loading = ref(false)
@@ -101,7 +100,7 @@ async function fetchRuns({ silent = false } = {}) {
   error.value = ""
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/sentiment/runs/`)
+    const response = await apiFetch(`${API_BASE_URL}/sentiment/runs/`)
     const data = await readApiResponse(response, "Не удалось загрузить запуски анализа")
 
     if (!response.ok) {
@@ -126,7 +125,7 @@ async function deleteRun(run) {
   error.value = ""
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/sentiment/runs/${run.id}/`, {
+    const response = await apiFetch(`${API_BASE_URL}/sentiment/runs/${run.id}/`, {
       method: "DELETE",
     })
 
@@ -143,12 +142,8 @@ async function deleteRun(run) {
   }
 }
 
-onMounted(async () => {
-  await fetchAuthStatus()
-
-  if (isAuthenticated.value) {
-    fetchRuns()
-  }
+onMounted(() => {
+  fetchRuns()
 })
 
 onUnmounted(() => {
@@ -171,22 +166,7 @@ onUnmounted(() => {
         {{ error }}
       </div>
 
-      <div
-        v-if="!isAuthenticated"
-        class="rounded-2xl bg-white p-5 text-slate-600 shadow-sm ring-1 ring-slate-200"
-      >
-        Результаты анализа доступны только вошедшим пользователям.
-        <div class="mt-3 flex flex-wrap gap-3">
-          <RouterLink to="/login" class="font-medium text-slate-900 underline">
-            Войти
-          </RouterLink>
-          <RouterLink to="/register" class="font-medium text-slate-900 underline">
-            Зарегистрироваться
-          </RouterLink>
-        </div>
-      </div>
-
-      <div v-else-if="loading" class="rounded-2xl bg-white p-5 text-slate-500 shadow-sm ring-1 ring-slate-200">
+      <div v-if="loading" class="rounded-2xl bg-white p-5 text-slate-500 shadow-sm ring-1 ring-slate-200">
         Загружаю запуски анализа...
       </div>
 
@@ -253,7 +233,6 @@ onUnmounted(() => {
                   Открыть
                 </RouterLink>
                 <button
-                  v-if="isAuthenticated"
                   type="button"
                   @click="deleteRun(run)"
                   :disabled="deletingId === run.id"

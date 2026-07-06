@@ -12,14 +12,11 @@ DAWG2-Python==0.9.0
 Django==6.0.5
 django-cors-headers==4.9.0
 django-filter==25.2
-django-picklefield==3.4.0
-django-q2==1.10.0
 djangorestframework==3.17.1
 filelock==3.29.0
 flatbuffers==25.12.19
 fsspec==2026.4.0
 gliner==0.2.26
-gunicorn==23.0.0
 h11==0.16.0
 hf-xet==1.5.0
 httpcore==1.0.9
@@ -54,7 +51,6 @@ onnxruntime==1.26.0
 packaging==26.2
 pandas==3.0.2
 protobuf==7.35.0
-psycopg==3.3.4
 Pygments==2.20.0
 pymorphy3==2.0.6
 pymorphy3-dicts-ru==2.4.417150.4580142
@@ -62,7 +58,6 @@ pypdf==6.12.0
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
 PyYAML==6.0.3
-redis==3.5.3
 regex==2026.4.4
 rich==15.0.0
 safetensors==0.7.0
@@ -77,6 +72,8 @@ tokenizers==0.22.2
 torch==2.11.0
 tqdm==4.67.3
 transformers==5.1.0
+waitress==3.0.2
+pywebview>=5,<7
 triton==3.6.0
 typer==0.25.1
 typer-slim==0.24.0

@@ -1,8 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
-import { API_BASE_URL, readApiResponse } from "../api"
-import { authFetch, fetchAuthStatus, isAuthenticated } from "../auth"
+import { API_BASE_URL, apiFetch, readApiResponse } from "../api"
 import AutocompleteInput from "../components/AutocompleteInput.vue"
 import PaginationControls from "../components/PaginationControls.vue"
 import WorksTable from "../components/WorksTable.vue"
@@ -348,13 +347,13 @@ function buildAnalysisFilterParams() {
 }
 
 async function analyzeSelectedWorks() {
-  if (!isAuthenticated.value || !selectedWorksCount.value || analyzing.value) return
+  if (!selectedWorksCount.value || analyzing.value) return
 
   analyzing.value = true
   error.value = ""
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/sentiment/analyze/`, {
+    const response = await apiFetch(`${API_BASE_URL}/sentiment/analyze/`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -468,13 +467,7 @@ watch(filterRows, () => {
 
 onMounted(async () => {
   try {
-    await fetchAuthStatus()
-
     const restored = restorePageState()
-
-    if (!isAuthenticated.value) {
-      clearSelection()
-    }
     const page = restored ? currentPage.value : 1
 
     if (restored && hasVolumeFilterValue()) {
@@ -676,7 +669,7 @@ onMounted(async () => {
             <p class="text-sm text-slate-600">
               Найдено: {{ totalCount }}
             </p>
-            <p v-if="isAuthenticated && selectedWorksCount" class="mt-1 text-sm font-medium text-slate-900">
+            <p v-if="selectedWorksCount" class="mt-1 text-sm font-medium text-slate-900">
               Выбрано: {{ selectedWorksCount }}
             </p>
           </div>
@@ -686,7 +679,6 @@ onMounted(async () => {
           </p>
           
           <button
-            v-if="isAuthenticated"
             @click="analyzeSelectedWorks"
             :disabled="selectedWorksCount === 0 || analyzing"
             class="rounded-xl bg-slate-900 px-5 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
@@ -700,7 +692,7 @@ onMounted(async () => {
           :loading="loading"
           :selected-ids="selectedWorkIds"
           :all-filtered-selected="allFilteredSelected"
-          :selectable="isAuthenticated"
+          :selectable="true"
           @toggle-work="toggleWorkSelection"
           @toggle-all-filtered="toggleAllFilteredWorks"
         />

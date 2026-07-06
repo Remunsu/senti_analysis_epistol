@@ -1,8 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute, useRouter } from "vue-router"
-import { API_BASE_URL, readApiResponse } from "../api"
-import { authFetch, fetchAuthStatus, isStaff } from "../auth"
+import { API_BASE_URL, apiFetch, readApiResponse } from "../api"
 import PaginationControls from "../components/PaginationControls.vue"
 
 const route = useRoute()
@@ -152,7 +151,7 @@ async function saveVolume() {
   success.value = ""
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/volumes/${volumeId.value}/`, {
+    const response = await apiFetch(`${API_BASE_URL}/volumes/${volumeId.value}/`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
@@ -184,7 +183,7 @@ async function deleteVolume() {
   error.value = ""
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/volumes/${volumeId.value}/`, {
+    const response = await apiFetch(`${API_BASE_URL}/volumes/${volumeId.value}/`, {
       method: "DELETE",
     })
 
@@ -264,7 +263,7 @@ async function uploadPdf(event) {
   formData.append("file", file)
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/volumes/${volumeId.value}/pdf/`, {
+    const response = await apiFetch(`${API_BASE_URL}/volumes/${volumeId.value}/pdf/`, {
       method: "POST",
       body: formData,
     })
@@ -291,7 +290,7 @@ async function deletePdf() {
   error.value = ""
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/volumes/${volumeId.value}/pdf/`, {
+    const response = await apiFetch(`${API_BASE_URL}/volumes/${volumeId.value}/pdf/`, {
       method: "DELETE",
     })
     const data = await readApiResponse(response, "Не удалось удалить PDF")
@@ -346,7 +345,6 @@ watch(volumeId, () => {
 })
 
 onMounted(() => {
-  fetchAuthStatus().catch(() => {})
   fetchPageData()
 })
 </script>
@@ -359,7 +357,7 @@ onMounted(() => {
           {{ volume?.title || "Том" }}
         </h1>
 
-        <div v-if="volume && isStaff" class="flex flex-wrap gap-3">
+        <div v-if="volume" class="flex flex-wrap gap-3">
           <button
             v-if="!isEditing"
             type="button"
@@ -421,7 +419,7 @@ onMounted(() => {
 
             <div class="flex flex-wrap items-center gap-3">
               <button
-                v-if="isStaff && !volume.pdf_url"
+                v-if="!volume.pdf_url"
                 type="button"
                 @click="openPdfPicker"
                 :disabled="pdfUploading"
@@ -431,7 +429,7 @@ onMounted(() => {
               </button>
 
               <button
-                v-if="isStaff && volume.pdf_url"
+                v-if="volume.pdf_url"
                 type="button"
                 @click="deletePdf"
                 :disabled="pdfDeleting || pdfUploading"
@@ -441,7 +439,6 @@ onMounted(() => {
               </button>
 
               <input
-                v-if="isStaff"
                 ref="pdfInput"
                 type="file"
                 accept=".pdf,.djvu,.djv,application/pdf,image/vnd.djvu"

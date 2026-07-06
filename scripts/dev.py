@@ -67,7 +67,6 @@ def main():
     npm = npm_command()
     processes = [
         start_process("django", [python, "manage.py", "runserver"], BACKEND_DIR),
-        start_process("qcluster", [python, "manage.py", "qcluster"], BACKEND_DIR),
         start_process("vite", [npm, "run", "dev"], FRONTEND_DIR),
     ]
 

@@ -1,8 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from "vue"
+import { computed, ref } from "vue"
 import { RouterLink } from "vue-router"
-import { API_BASE_URL, readApiResponse } from "../api"
-import { authFetch, fetchAuthStatus, isStaff } from "../auth"
+import { API_BASE_URL, apiFetch, readApiResponse } from "../api"
 
 const selectedFiles = ref([])
 const submitting = ref(false)
@@ -54,7 +53,7 @@ async function uploadXml() {
   })
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/upload/`, {
+    const response = await apiFetch(`${API_BASE_URL}/upload/`, {
       method: "POST",
       body: formData,
     })
@@ -72,10 +71,6 @@ async function uploadXml() {
     submitting.value = false
   }
 }
-
-onMounted(() => {
-  fetchAuthStatus().catch(() => {})
-})
 </script>
 
 <template>
@@ -88,15 +83,7 @@ onMounted(() => {
       </div>
 
       <section class="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-        <div v-if="!isStaff" class="rounded-xl bg-amber-50 p-4 text-amber-800">
-          Загружать XML могут только пользователи с правами staff.
-          <RouterLink to="/login" class="font-medium underline">
-            Войти
-          </RouterLink>
-        </div>
-
-        <template v-else>
-          <div class="mb-5">
+        <div class="mb-5">
             <input
               type="file"
               multiple
@@ -118,20 +105,19 @@ onMounted(() => {
                 </li>
               </ul>
             </div>
-          </div>
+        </div>
 
-          <div v-if="error" class="mb-4 rounded-xl bg-red-50 p-4 text-red-700">
-            {{ error }}
-          </div>
+        <div v-if="error" class="mb-4 rounded-xl bg-red-50 p-4 text-red-700">
+          {{ error }}
+        </div>
 
-          <button
-            @click="uploadXml"
-            :disabled="submitting || !selectedFiles.length"
-            class="rounded-xl bg-slate-900 px-5 py-2 font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {{ submitting ? "Загрузка..." : "Загрузить" }}
-          </button>
-        </template>
+        <button
+          @click="uploadXml"
+          :disabled="submitting || !selectedFiles.length"
+          class="rounded-xl bg-slate-900 px-5 py-2 font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {{ submitting ? "Загрузка..." : "Загрузить" }}
+        </button>
       </section>
 
       <section
@@ -142,38 +128,12 @@ onMounted(() => {
           XML загружен
         </h2>
 
-        <div class="mt-4 flex flex-wrap gap-3">
-          <RouterLink
-            v-if="uploadedVolumes.length === 1"
-            :to="{ name: 'volume-detail', params: { id: uploadedVolumes[0].id } }"
-            class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
-          >
-            Открыть том
-          </RouterLink>
-
-          <RouterLink
-            v-else
-            to="/volumes"
-            class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
-          >
-            Открыть список томов
-          </RouterLink>
-
-          <RouterLink
-            v-if="uploadedWorks.length === 1"
-            :to="{ name: 'work-detail', params: { id: uploadedWorks[0].id } }"
-            class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-          >
-            Открыть документ
-          </RouterLink>
-        </div>
-
         <div class="mt-5">
           <p class="text-sm text-slate-600">
             Создано томов: {{ uploadedVolumes.length }}
           </p>
           <p class="text-sm text-slate-600">
-            Создано Документов: {{ uploadedWorks.length }}
+            Создано документов: {{ uploadedWorks.length }}
           </p>
 
           <ul v-if="uploadedVolumes.length > 1" class="mt-3 divide-y divide-slate-200 rounded-xl border border-slate-200">

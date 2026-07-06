@@ -5,17 +5,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from django.contrib.auth import authenticate, get_user_model, login, logout
-from django.middleware.csrf import get_token
 from django.core.files import File
 from django.db.models import Avg, Count, Max, Q, Sum
 from django.http import FileResponse, QueryDict
 from django.utils.text import get_valid_filename
 from django.utils.decorators import method_decorator
 from django.views.decorators.clickjacking import xframe_options_exempt
-from django_q.tasks import async_task
 from rest_framework import status
-from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated, SAFE_METHODS
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework import filters, mixins, viewsets
 from rest_framework.response import Response
@@ -37,132 +33,12 @@ from .serializers import (
 )
 from .services.sentiment_analyzer import get_model_display_name
 from .services.djvu_outline import add_djvu_outline_to_pdf, extract_pdf_extra_pages
+from .services.local_task_queue import enqueue_sentiment_analysis
 from .services.text_segments import (
     DEFAULT_MAX_SEGMENT_SIZE,
     DEFAULT_MIN_SEGMENT_SIZE,
 )
 from .services.tei_parser import parse_volume
-
-
-def build_auth_payload(request):
-    user = request.user
-
-    return {
-        "authenticated": user.is_authenticated,
-        "user": (
-            {
-                "id": user.id,
-                "username": user.get_username(),
-                "is_staff": user.is_staff,
-                "is_superuser": user.is_superuser,
-            }
-            if user.is_authenticated else None
-        ),
-        "csrf_token": get_token(request),
-    }
-
-
-class AuthStatusView(APIView):
-    permission_classes = [AllowAny]
-
-    def get(self, request):
-        return Response(build_auth_payload(request))
-
-
-class AuthLoginView(APIView):
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        username = str(request.data.get("username") or "").strip()
-        password = request.data.get("password") or ""
-
-        if not username or not password:
-            return Response(
-                {"detail": "Введите логин и пароль"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = authenticate(request, username=username, password=password)
-
-        if user is None:
-            return Response(
-                {"detail": "Неверный логин или пароль"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not user.is_active:
-            return Response(
-                {"detail": "Пользователь отключен"},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        login(request, user)
-
-        return Response(build_auth_payload(request))
-
-
-class AuthRegisterView(APIView):
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        username = str(request.data.get("username") or "").strip()
-        email = str(request.data.get("email") or "").strip()
-        password = request.data.get("password") or ""
-        password_confirm = request.data.get("password_confirm") or ""
-
-        if not username or not email or not password or not password_confirm:
-            return Response(
-                {"detail": "Заполните все поля"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if password != password_confirm:
-            return Response(
-                {"detail": "Пароли не совпадают"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if len(password) < 8:
-            return Response(
-                {"detail": "Пароль должен содержать не менее 8 символов"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        User = get_user_model()
-
-        if User.objects.filter(username=username).exists():
-            return Response(
-                {"detail": "Пользователь с таким логином уже существует"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if User.objects.filter(email=email).exists():
-            return Response(
-                {"detail": "Пользователь с такой почтой уже существует"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = User.objects.create_user(username=username, email=email, password=password)
-        login(request, user)
-
-        return Response(build_auth_payload(request), status=status.HTTP_201_CREATED)
-
-
-class AuthLogoutView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        logout(request)
-
-        return Response(build_auth_payload(request))
-
-
-class StaffForUnsafeMethods(BasePermission):
-    def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
-
-        return request.user and request.user.is_authenticated and request.user.is_staff
 
 
 class EditableModelViewSet(
@@ -171,7 +47,7 @@ class EditableModelViewSet(
     mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
-    permission_classes = [StaffForUnsafeMethods]
+    pass
 
 
 class VolumeViewSet(EditableModelViewSet, mixins.DestroyModelMixin):
@@ -480,7 +356,6 @@ def save_converted_djvu(volume, source_file):
 
 
 class XMLUploadView(APIView):
-    permission_classes = [StaffForUnsafeMethods]
     parser_classes = [MultiPartParser, FormParser]
     allowed_content_types = {"text/xml", "application/xml", "application/octet-stream", ""}
     max_file_size = 200 * 1024 * 1024
@@ -706,7 +581,6 @@ class WorkFilterMixin:
 class SentimentRunMixin(WorkFilterMixin):
     default_min_segment_size = DEFAULT_MIN_SEGMENT_SIZE
     default_max_segment_size = DEFAULT_MAX_SEGMENT_SIZE
-    max_runs_per_user = 5
     filter_labels = {
         "search": "Поиск",
         "volume": "Том",
@@ -741,15 +615,6 @@ class SentimentRunMixin(WorkFilterMixin):
             return default_value
 
         return segment_size
-
-    def user_can_create_run(self, user):
-        if not user.is_authenticated:
-            return True
-
-        if user.is_staff or user.is_superuser:
-            return True
-
-        return SentimentAnalysisRun.objects.filter(user=user).count() < self.max_runs_per_user
 
     def build_filters_snapshot(self, data):
         if not data.get("all_filtered"):
@@ -836,7 +701,6 @@ class SentimentRunMixin(WorkFilterMixin):
 
     def create_run(
         self,
-        user,
         work_ids,
         segment_size,
         max_segment_size=None,
@@ -844,7 +708,6 @@ class SentimentRunMixin(WorkFilterMixin):
         filters_snapshot=None,
     ):
         return SentimentAnalysisRun.objects.create(
-            user=user if user.is_authenticated else None,
             model_kind="rubert",
             model_name=get_model_display_name(),
             segment_size=segment_size,
@@ -857,11 +720,7 @@ class SentimentRunMixin(WorkFilterMixin):
 
     def enqueue_run(self, run, work_ids):
         try:
-            return async_task(
-                "corpora.tasks.run_sentiment_analysis",
-                run.id,
-                work_ids,
-            )
+            return enqueue_sentiment_analysis(run.id, work_ids)
         except Exception as exc:
             run.status = "failed"
             run.error_message = str(exc) or "Не удалось поставить анализ в очередь"
@@ -870,16 +729,8 @@ class SentimentRunMixin(WorkFilterMixin):
 
 
 class SentimentAnalysisView(SentimentRunMixin, APIView):
-    permission_classes = [IsAuthenticated]
-
     def post(self, request):
         try:
-            if not self.user_can_create_run(request.user):
-                return Response(
-                    {"detail": f"Лимит анализов на пользователя: {self.max_runs_per_user}. Удалите старый анализ, чтобы запустить новый."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
             min_segment_size = self.get_segment_size(
                 request.data.get("min_segment_size") or request.data.get("segment_size"),
                 self.default_min_segment_size,
@@ -901,7 +752,6 @@ class SentimentAnalysisView(SentimentRunMixin, APIView):
                 )
 
             run = self.create_run(
-                request.user,
                 work_ids,
                 segment_size=min_segment_size,
                 max_segment_size=max_segment_size,
@@ -1070,15 +920,8 @@ class SentimentSummaryMixin:
 
 
 class SentimentAccessMixin:
-    permission_classes = [IsAuthenticated]
-
     def get_run_queryset(self, request):
-        queryset = SentimentAnalysisRun.objects.all()
-
-        if request.user.is_staff or request.user.is_superuser:
-            return queryset
-
-        return queryset.filter(user=request.user)
+        return SentimentAnalysisRun.objects.all()
 
 
 class SentimentAnalysisResultsView(SentimentAccessMixin, SentimentSummaryMixin, APIView):
@@ -1212,8 +1055,6 @@ class SentimentAnalysisRunsView(SentimentAccessMixin, APIView):
 
 
 class SentimentAnalysisRunDetailView(SentimentAccessMixin, APIView):
-    permission_classes = [IsAuthenticated]
-
     def delete(self, request, run_id):
         run = self.get_run_queryset(request).filter(id=run_id).first()
 

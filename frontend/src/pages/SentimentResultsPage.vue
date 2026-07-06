@@ -2,8 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue"
 import * as echarts from "echarts"
 import { RouterLink, useRoute } from "vue-router"
-import { API_BASE_URL, readApiResponse } from "../api"
-import { authFetch, fetchAuthStatus, isAuthenticated } from "../auth"
+import { API_BASE_URL, apiFetch, readApiResponse } from "../api"
 import PaginationControls from "../components/PaginationControls.vue"
 
 const route = useRoute()
@@ -664,7 +663,7 @@ async function fetchWorkFragments(originalWorkId) {
   }
 
   try {
-    const response = await authFetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/sentiment/results/${runId.value}/works/${originalWorkId}/`
     )
     const data = await readApiResponse(response, "Не удалось загрузить фрагменты")
@@ -707,7 +706,7 @@ async function updateFragmentLabel(originalWorkId, fragment, label) {
   error.value = ""
 
   try {
-    const response = await authFetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/sentiment/results/${runId.value}/works/${originalWorkId}/`,
       {
         method: "PATCH",
@@ -774,7 +773,7 @@ async function fetchResults({ silent = false } = {}) {
     : `${API_BASE_URL}/sentiment/results/`
 
   try {
-    const response = await authFetch(url)
+    const response = await apiFetch(url)
     const data = await readApiResponse(response, "Не удалось загрузить результаты анализа")
 
     if (!response.ok) {
@@ -836,13 +835,9 @@ watch(echartsOption, () => {
   })
 })
 
-onMounted(async () => {
-  await fetchAuthStatus()
+onMounted(() => {
   window.addEventListener("resize", resizeEcharts)
-
-  if (isAuthenticated.value) {
-    fetchResults()
-  }
+  fetchResults()
 })
 
 onUnmounted(() => {
@@ -876,22 +871,7 @@ onUnmounted(() => {
         {{ error }}
       </div>
 
-      <div
-        v-if="!isAuthenticated"
-        class="rounded-2xl bg-white p-5 text-slate-600 shadow-sm ring-1 ring-slate-200"
-      >
-        Результаты анализа доступны только вошедшим пользователям.
-        <div class="mt-3 flex flex-wrap gap-3">
-          <RouterLink to="/login" class="font-medium text-slate-900 underline">
-            Войти
-          </RouterLink>
-          <RouterLink to="/register" class="font-medium text-slate-900 underline">
-            Зарегистрироваться
-          </RouterLink>
-        </div>
-      </div>
-
-      <div v-else-if="loading" class="rounded-2xl bg-white p-5 text-slate-500 shadow-sm ring-1 ring-slate-200">
+      <div v-if="loading" class="rounded-2xl bg-white p-5 text-slate-500 shadow-sm ring-1 ring-slate-200">
         Загрузка результатов...
       </div>
 

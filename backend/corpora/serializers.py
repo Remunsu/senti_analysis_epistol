@@ -156,14 +156,10 @@ def get_pdf_kind(volume):
 
 
 class SentimentAnalysisRunSerializer(serializers.ModelSerializer):
-    username = serializers.CharField(source="user.username", read_only=True)
-
     class Meta:
         model = SentimentAnalysisRun
         fields = [
             "id",
-            "user",
-            "username",
             "model_kind",
             "model_name",
             "segment_size",

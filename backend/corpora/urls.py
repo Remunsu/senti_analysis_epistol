@@ -1,10 +1,6 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 from .api import (
-    AuthLoginView,
-    AuthLogoutView,
-    AuthRegisterView,
-    AuthStatusView,
     SentimentAnalysisRunDetailView,
     SentimentAnalysisRunsView,
     SentimentAnalysisResultsView,
@@ -20,10 +16,6 @@ router.register("volumes", VolumeViewSet)
 router.register("works", WorkViewSet)
 
 urlpatterns = [
-    path("auth/me/", AuthStatusView.as_view()),
-    path("auth/login/", AuthLoginView.as_view()),
-    path("auth/register/", AuthRegisterView.as_view()),
-    path("auth/logout/", AuthLogoutView.as_view()),
     path("sentiment/analyze/", SentimentAnalysisView.as_view()),
     path("sentiment/runs/", SentimentAnalysisRunsView.as_view()),
     path("sentiment/runs/<int:run_id>/", SentimentAnalysisRunDetailView.as_view()),

@@ -1,8 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute } from "vue-router"
-import { API_BASE_URL, readApiResponse } from "../api"
-import { authFetch, fetchAuthStatus, isStaff } from "../auth"
+import { API_BASE_URL, apiFetch, readApiResponse } from "../api"
 
 const route = useRoute()
 
@@ -281,7 +280,7 @@ async function saveWork() {
   success.value = ""
 
   try {
-    const response = await authFetch(`${API_BASE_URL}/works/${workId.value}/`, {
+    const response = await apiFetch(`${API_BASE_URL}/works/${workId.value}/`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
@@ -338,7 +337,6 @@ watch(canPreviewPdf, (canPreview) => {
 })
 
 onMounted(() => {
-  fetchAuthStatus().catch(() => {})
   fetchWork()
 })
 
@@ -357,7 +355,7 @@ onBeforeUnmount(() => {
           </h1>
         </div>
 
-        <div v-if="work && isStaff" class="flex flex-wrap gap-3">
+        <div v-if="work" class="flex flex-wrap gap-3">
           <button
             v-if="!isEditing"
             type="button"

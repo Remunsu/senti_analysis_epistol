@@ -15,15 +15,32 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.conf import settings
-from django.conf.urls.static import static
-from django.contrib import admin
-from django.urls import path, include
+from django.http import FileResponse, Http404
+from django.urls import include, path, re_path
+from django.views.static import serve
+
+
+def frontend_index(request):
+    index_path = settings.FRONTEND_DIST / "index.html"
+
+    if not index_path.exists():
+        raise Http404("Frontend is not built. Run npm run build in frontend.")
+
+    return FileResponse(index_path.open("rb"), content_type="text/html")
 
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
     path("api/", include("corpora.urls")),
+    re_path(
+        r"^assets/(?P<path>.*)$",
+        serve,
+        {"document_root": settings.FRONTEND_DIST / "assets"},
+    ),
+    re_path(
+        r"^media/(?P<path>.*)$",
+        serve,
+        {"document_root": settings.MEDIA_ROOT},
+    ),
+    path("favicon.ico", serve, {"document_root": settings.FRONTEND_DIST, "path": "favicon.ico"}),
+    re_path(r"^(?!api/|assets/|media/).*$", frontend_index),
 ]
-
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
