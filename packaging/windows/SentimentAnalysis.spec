@@ -23,11 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 datas = [(str(FRONTEND_DIST), "frontend/dist")]
 binaries = []
-hiddenimports = [
-    "model_manager",
-    "tkinter",
-    "tkinter.ttk",
-]
+hiddenimports = []
 
 for package in ("config", "corpora", "corpora.migrations"):
     hiddenimports += collect_submodules(package)
@@ -43,7 +39,7 @@ for package in (
 ):
     hiddenimports += collect_submodules(package)
 
-for package in ("gliner", "pymorphy3", "webview"):
+for package in ("gliner", "pymorphy3", "pymorphy3_dicts_ru", "webview"):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     datas += package_datas
     binaries += package_binaries
@@ -57,16 +53,14 @@ for distribution in (
     "gliner",
     "huggingface-hub",
     "pymorphy3",
+    "pymorphy3-dicts-ru",
     "pywebview",
     "safetensors",
     "tokenizers",
     "torch",
     "transformers",
 ):
-    try:
-        datas += copy_metadata(distribution, recursive=True)
-    except Exception:
-        pass
+    datas += copy_metadata(distribution, recursive=True)
 
 a = Analysis(
     [str(SCRIPTS / "local_app.py")],

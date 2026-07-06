@@ -196,19 +196,20 @@ def create_work_from_tei(tei_node, volume: Volume):
     return Work.objects.create(**work_data)
 
 
-@transaction.atomic
 def parse_volume(volume: Volume):
     root = parse_xml_file(volume.xml_file.path)
+    volume_data = extract_volume_data(root)
 
-    apply_volume_data(volume, extract_volume_data(root))
-
-    volume.works.all().delete()
+    for field, value in volume_data.items():
+        setattr(volume, field, value)
 
     tei_nodes = root.xpath("./tei:TEI", namespaces=NS)
+    work_data = [extract_work_data(tei_node, volume) for tei_node in tei_nodes]
 
-    created_works = []
+    with transaction.atomic():
+        volume.save()
+        volume.works.all().delete()
 
-    for tei_node in tei_nodes:
-        created_works.append(create_work_from_tei(tei_node, volume))
+        created_works = [Work.objects.create(**data) for data in work_data]
 
-    return created_works
+        return created_works

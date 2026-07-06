@@ -35,7 +35,7 @@ cd ..
 
 ## Модели
 
-При запуске локального приложения недостающие модели скачиваются автоматически:
+Недостающие модели скачиваются автоматически по мере необходимости:
 
 - анализ тональности: `mark-y/rubert-base-cased-russian-sentiment`;
 - распознавание адресатов: `urchade/gliner_multi-v2.1`;
@@ -49,7 +49,7 @@ data/models/
 └─ gliner_multi-v2.1/
 ```
 
-Загрузка возобновляется средствами Hugging Face, а полностью скачанные модели повторно не загружаются. Для публичных репозиториев токен не нужен. При необходимости его можно указать в переменной `HF_TOKEN`.
+RuBERT загружается при первом анализе, а GLiNER - при первом разборе русского письма. Поэтому отсутствие сети не блокирует запуск и просмотр уже загруженных документов. Загрузка повторяется при временной сетевой ошибке и возобновляется средствами Hugging Face. Версии моделей закреплены по commit SHA; загружаются только веса `safetensors`.
 
 Для разработки модели можно скачать вручную:
 
@@ -61,11 +61,15 @@ from huggingface_hub import snapshot_download
 
 snapshot_download(
     repo_id="mark-y/rubert-base-cased-russian-sentiment",
+    revision="dac990a394c7b4b7e32ca21b87ab126410a12b88",
     local_dir="../models/rubert-base-cased-russian-sentiment",
+    allow_patterns=["*.json", "*.txt", "*.model", "*.safetensors"],
 )
 snapshot_download(
     repo_id="urchade/gliner_multi-v2.1",
+    revision="443d26d654e0324125a96bebd8e796c14ff2efe6",
     local_dir="../models/gliner_multi-v2.1",
+    allow_patterns=["gliner_config.json", "model.safetensors"],
 )
 PY
 ```
@@ -76,7 +80,10 @@ PY
 python - <<'PY'
 from transformers import AutoTokenizer
 
-AutoTokenizer.from_pretrained("microsoft/mdeberta-v3-base").save_pretrained(
+AutoTokenizer.from_pretrained(
+    "microsoft/mdeberta-v3-base",
+    revision="a0484667b22365f84929a935b5e50a51f71f159d",
+).save_pretrained(
     "../models/gliner_multi-v2.1"
 )
 PY
@@ -100,7 +107,7 @@ python scripts/local_app.py
 Launcher автоматически:
 
 1. создает локальную SQLite-базу;
-2. применяет миграции;
+2. перед изменением схемы сохраняет backup SQLite и применяет миграции;
 3. запускает Django через Waitress только на `127.0.0.1`;
 4. открывает приложение в отдельном окне pywebview, а при отсутствии GTK/Qt - в обычном браузере;
 5. помечает незавершенные после прошлого закрытия анализы как прерванные.
@@ -135,12 +142,13 @@ python scripts/dev.py
 ├─ _internal\
 └─ data\
    ├─ database.sqlite3
+   ├─ backups\
    ├─ media\
    ├─ models\
    └─ logs\application.log
 ```
 
-Для резервной копии достаточно скопировать эту папку.
+Для резервной копии достаточно скопировать эту папку. Автоматически сохраняются пять последних копий базы перед миграциями.
 
 ## Сборка установщика Windows
 
@@ -149,6 +157,9 @@ python scripts/dev.py
 - Python 3.12, доступный через `py -3.12`;
 - Node.js 20.19 или новее;
 - Inno Setup 6.
+
+Установщик предназначен для 64-битной Windows 10/11 и современных Windows Server.
+Поддержка загрузки DJVU требует отдельно установленного DjVuLibre с командами `ddjvu` и `djvused` в `PATH`; загрузка XML, PDF и анализ тональности от него не зависят.
 
 Из PowerShell в корне проекта выполните:
 
@@ -162,15 +173,18 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 2. устанавливает CPU-версию PyTorch и остальные зависимости;
 3. собирает Vue frontend;
 4. формирует приложение через PyInstaller в режиме `onedir`;
-5. создаёт установщик Inno Setup.
+5. запускает тесты и self-check собранного EXE;
+6. проверяет цифровую подпись WebView2 bootstrapper;
+7. создаёт установщик Inno Setup и SHA-256 файл.
 
 Готовый файл появится здесь:
 
 ```text
-installer-dist\SentimentAnalysisSetup.exe
+installer-dist\SentimentAnalysisSetup-0.1.0.exe
+installer-dist\SentimentAnalysisSetup-0.1.0.exe.sha256
 ```
 
-Сборку также можно запустить на GitHub во вкладке **Actions**, выбрав workflow **Windows installer** и нажав **Run workflow**. Готовый установщик появится в разделе **Artifacts** выполненного задания. Workflow автоматически запускается и для тегов вида `v1.0.0`.
+Сборку также можно запустить на GitHub во вкладке **Actions**, выбрав workflow **Windows installer** и нажав **Run workflow**. Готовый установщик появится в разделе **Artifacts** выполненного задания. Для тега вида `v1.0.0` workflow автоматически создаёт постоянный GitHub Release с этой версией.
 
 Чтобы проверить сборку без создания установщика:
 
@@ -178,6 +192,8 @@ installer-dist\SentimentAnalysisSetup.exe
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1 -SkipInstaller
 ```
 
-После установки пользователь запускает приложение одним ярлыком. При первом запуске появляется окно загрузки моделей; затем создаётся SQLite-база и открывается основной интерфейс. Для первоначальной загрузки требуется интернет. Созданная папка `data` не удаляется при обычном обновлении или переустановке приложения.
+Установщик добавляет Microsoft WebView2 Runtime через официальный bootstrapper. После установки приложение сразу открывает основной интерфейс; интернет потребуется только при первом использовании анализа или распознавания адресатов. При удалении установщик спрашивает, нужно ли удалить `data` вместе с базой, моделями и загруженными файлами.
+
+Для подписи установщика добавьте в GitHub Secrets значения `WINDOWS_CERTIFICATE_BASE64` и `WINDOWS_CERTIFICATE_PASSWORD`. Без сертификата сборка продолжит работать, но Windows SmartScreen может показывать предупреждение.
 
 При обычном запуске `manage.py` без launcher используется `backend/database.sqlite3` и `backend/media`. Путь можно переопределить переменной `APP_DATA_DIR`.

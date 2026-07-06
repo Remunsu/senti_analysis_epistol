@@ -9,6 +9,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from .model_manager import ensure_gliner_model
+
 
 logger = logging.getLogger(__name__)
 
@@ -326,7 +328,7 @@ def get_recipient_model():
         return None
 
     try:
-        resolved_model_path = resolve_recipient_model_path(model_path)
+        resolved_model_path = resolve_recipient_model_path(ensure_gliner_model(model_path))
         cache_dir = get_model_cache_dir(model_path)
 
         if not has_available_tokenizer(resolved_model_path, cache_dir):

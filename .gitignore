@@ -12,6 +12,8 @@ local_data/
 .build-venv/
 build/
 installer-dist/
+.self-check-data/
+packaging/windows/MicrosoftEdgeWebview2Setup.exe
 
 # Logs
 logs

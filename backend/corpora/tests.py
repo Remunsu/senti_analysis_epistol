@@ -16,6 +16,14 @@ from .api import (
     parse_page_numbers,
 )
 from .services.sentiment_analyzer import get_model_display_name, map_prediction_label
+from .services.model_manager import (
+    MIN_MODEL_WEIGHT_SIZE,
+    SENTIMENT_REVISION,
+    ensure_free_space,
+    ensure_gliner_model,
+    ensure_sentiment_model,
+    sentiment_model_is_ready,
+)
 from .services.recipient_extractor import (
     extract_recipient_for_work,
     extract_entity_text_with_initials,
@@ -306,7 +314,10 @@ class SentimentAnalyzerTests(SimpleTestCase):
     @override_settings(BASE_DIR=Path("/tmp/project/backend"))
     def test_model_display_name_uses_configured_model_folder(self):
         with patch.dict("os.environ", {"SENTIMENT_MODEL_PATH": "models/my-sentiment-model"}):
-            self.assertEqual(get_model_display_name(), "my-sentiment-model")
+            self.assertEqual(
+                get_model_display_name(),
+                "my-sentiment-model",
+            )
 
     @override_settings(BASE_DIR=Path("/tmp/project/backend"))
     def test_model_display_name_requires_configured_model_path(self):
@@ -318,6 +329,70 @@ class SentimentAnalyzerTests(SimpleTestCase):
         self.assertEqual(map_prediction_label("negative"), "-1")
         self.assertEqual(map_prediction_label("neutral"), "0")
         self.assertEqual(map_prediction_label("positive"), "1")
+
+
+class ModelManagerTests(SimpleTestCase):
+    def test_free_space_check_reports_required_and_available_space(self):
+        with TemporaryDirectory() as tmp_dir:
+            with patch(
+                "corpora.services.model_manager.shutil.disk_usage",
+                return_value=SimpleNamespace(free=512 * 1024 * 1024),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "Недостаточно места"):
+                    ensure_free_space(Path(tmp_dir), 2 * 1024 * 1024 * 1024)
+
+    def test_sentiment_model_requires_complete_weight_and_tokenizer(self):
+        with TemporaryDirectory() as tmp_dir:
+            model_path = Path(tmp_dir)
+            (model_path / "config.json").write_text("{}", encoding="utf-8")
+            (model_path / "vocab.txt").write_text("token", encoding="utf-8")
+            weight_path = model_path / "model.safetensors"
+            weight_path.write_bytes(b"incomplete")
+
+            self.assertFalse(sentiment_model_is_ready(model_path))
+
+            with weight_path.open("wb") as weight_file:
+                weight_file.truncate(MIN_MODEL_WEIGHT_SIZE)
+
+            self.assertTrue(sentiment_model_is_ready(model_path))
+
+    def test_sentiment_download_is_pinned_and_uses_safetensors(self):
+        with TemporaryDirectory() as tmp_dir:
+            model_path = Path(tmp_dir) / "sentiment"
+
+            def fake_download(repository, revision, destination, allow_patterns):
+                self.assertEqual(revision, SENTIMENT_REVISION)
+                self.assertIn("model.safetensors", allow_patterns)
+                self.assertNotIn("pytorch_model.bin", allow_patterns)
+                destination.mkdir(parents=True, exist_ok=True)
+                (destination / "config.json").write_text("{}", encoding="utf-8")
+                (destination / "vocab.txt").write_text("token", encoding="utf-8")
+                with (destination / "model.safetensors").open("wb") as weight_file:
+                    weight_file.truncate(MIN_MODEL_WEIGHT_SIZE)
+
+            with (
+                patch("corpora.services.model_manager.ensure_free_space"),
+                patch(
+                    "corpora.services.model_manager.download_snapshot",
+                    side_effect=fake_download,
+                ),
+            ):
+                self.assertEqual(ensure_sentiment_model(model_path), model_path)
+
+    def test_existing_huggingface_snapshot_is_reused(self):
+        with TemporaryDirectory() as tmp_dir:
+            model_path = Path(tmp_dir) / "models--urchade--gliner_multi-v2.1"
+            snapshot_path = model_path / "snapshots" / "model-revision"
+            snapshot_path.mkdir(parents=True)
+            (snapshot_path / "gliner_config.json").write_text("{}", encoding="utf-8")
+            (snapshot_path / "tokenizer.json").write_text("{}", encoding="utf-8")
+            with (snapshot_path / "model.safetensors").open("wb") as weight_file:
+                weight_file.truncate(MIN_MODEL_WEIGHT_SIZE)
+
+            with patch("corpora.services.model_manager.download_snapshot") as download:
+                self.assertEqual(ensure_gliner_model(model_path), snapshot_path)
+
+            download.assert_not_called()
 
 
 class RecipientExtractorTests(SimpleTestCase):

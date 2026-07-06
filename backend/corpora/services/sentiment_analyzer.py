@@ -4,7 +4,8 @@ import os
 from pathlib import Path
 
 from django.conf import settings
-from transformers import pipeline
+
+from .model_manager import ensure_sentiment_model
 
 LABEL_TO_POLARITY = {
     "NEGATIVE": "-1",
@@ -76,7 +77,9 @@ def get_classifier():
     if importlib.util.find_spec("torch") is None:
         raise RuntimeError("Для анализа RuBERT нужно установить PyTorch: pip install torch")
 
-    model_path = get_model_path()
+    model_source_path, _ = get_model_source_path()
+    model_path = ensure_sentiment_model(model_source_path)
+    from transformers import pipeline
 
     return pipeline(
         "text-classification",

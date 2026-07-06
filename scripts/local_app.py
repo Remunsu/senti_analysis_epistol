@@ -1,12 +1,16 @@
+import importlib
 import importlib.util
+from datetime import datetime
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
-from queue import Empty, Queue
 import socket
+import sqlite3
 import sys
 import threading
 import time
+from urllib.request import build_opener, ProxyHandler
 import webbrowser
 
 
@@ -17,9 +21,15 @@ INSTALL_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else SOURCE_ROO
 BACKEND_DIR = RESOURCE_ROOT / "backend" if IS_FROZEN else SOURCE_ROOT / "backend"
 SINGLE_INSTANCE_HANDLE = None
 RUNTIME_STREAM = None
+LOCAL_SERVER = None
 
 
 def get_app_data_dir():
+    configured_dir = os.getenv("APP_DATA_DIR")
+
+    if configured_dir:
+        return Path(configured_dir).expanduser().resolve()
+
     if IS_FROZEN:
         return INSTALL_DIR / "data"
 
@@ -36,10 +46,16 @@ def get_app_data_dir():
 def configure_logging(app_data_dir):
     logs_dir = app_data_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        logs_dir / "application.log",
+        maxBytes=5 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8",
+    )
     logging.basicConfig(
-        filename=logs_dir / "application.log",
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        handlers=[handler],
     )
 
 
@@ -51,7 +67,14 @@ def configure_standard_streams(app_data_dir):
 
     logs_dir = app_data_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
-    RUNTIME_STREAM = (logs_dir / "runtime.log").open(
+    runtime_log_path = logs_dir / "runtime.log"
+
+    if runtime_log_path.exists() and runtime_log_path.stat().st_size > 5 * 1024 * 1024:
+        previous_log_path = logs_dir / "runtime.log.1"
+        previous_log_path.unlink(missing_ok=True)
+        runtime_log_path.replace(previous_log_path)
+
+    RUNTIME_STREAM = runtime_log_path.open(
         "a",
         encoding="utf-8",
         buffering=1,
@@ -111,6 +134,37 @@ def wait_for_server(port, timeout=20):
     raise RuntimeError("Локальный сервер не запустился")
 
 
+def run_self_check(url):
+    check_runtime_dependencies()
+    opener = build_opener(ProxyHandler({}))
+
+    for path in ("/", "/api/works/?page=1"):
+        with opener.open(f"{url}{path}", timeout=15) as response:
+            if response.status != 200:
+                raise RuntimeError(f"Self-check failed for {path}: HTTP {response.status}")
+
+    print("Self-check completed successfully", flush=True)
+
+
+def check_runtime_dependencies():
+    for module_name in (
+        "gliner",
+        "huggingface_hub",
+        "lxml",
+        "onnxruntime",
+        "pypdf",
+        "torch",
+        "transformers",
+        "webview",
+    ):
+        importlib.import_module(module_name)
+
+    import pymorphy3
+
+    if not pymorphy3.MorphAnalyzer().parse("Штелину"):
+        raise RuntimeError("Словари pymorphy3 недоступны")
+
+
 def prepare_django(app_data_dir):
     sys.path.insert(0, str(BACKEND_DIR))
     from dotenv import load_dotenv
@@ -126,7 +180,15 @@ def prepare_django(app_data_dir):
     django.setup()
 
     from django.core.management import call_command
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
     from corpora.models import SentimentAnalysisRun
+
+    migration_executor = MigrationExecutor(connection)
+    migration_targets = migration_executor.loader.graph.leaf_nodes()
+
+    if migration_executor.migration_plan(migration_targets):
+        backup_sqlite_database(app_data_dir)
 
     call_command("migrate", interactive=False, verbosity=0)
     SentimentAnalysisRun.objects.filter(status="running").update(
@@ -135,101 +197,61 @@ def prepare_django(app_data_dir):
     )
 
 
-def run_server(port):
-    from config.wsgi import application
-    from waitress import serve
+def backup_sqlite_database(app_data_dir, keep=5):
+    database_path = app_data_dir / "database.sqlite3"
 
-    serve(application, host="127.0.0.1", port=port, threads=4)
+    if not database_path.is_file() or database_path.stat().st_size == 0:
+        return None
 
-
-def ensure_local_models(app_data_dir):
+    backups_dir = app_data_dir / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup_path = backups_dir / f"database-{timestamp}.sqlite3"
     try:
-        from model_manager import configure_model_environment, ensure_models, models_are_ready
-    except ImportError:
-        from scripts.model_manager import (
-            configure_model_environment,
-            ensure_models,
-            models_are_ready,
-        )
+        with (
+            sqlite3.connect(database_path) as source_connection,
+            sqlite3.connect(backup_path) as backup_connection,
+        ):
+            source_connection.backup(backup_connection)
+    except Exception:
+        backup_path.unlink(missing_ok=True)
+        raise
 
-    paths = configure_model_environment(app_data_dir)
+    old_backups = sorted(backups_dir.glob("database-*.sqlite3"), reverse=True)
+    for old_backup in old_backups[keep:]:
+        old_backup.unlink(missing_ok=True)
 
-    if models_are_ready(paths):
-        return
-
-    if sys.platform == "win32":
-        try:
-            download_models_with_window(paths, ensure_models)
-            return
-        except ImportError:
-            pass
-
-    ensure_models(paths, progress=lambda message: print(message, flush=True))
+    return backup_path
 
 
-def download_models_with_window(paths, ensure_models):
-    import tkinter as tk
-    from tkinter import ttk
+def configure_model_paths(app_data_dir):
+    from dotenv import load_dotenv
 
-    root = tk.Tk()
-    root.title("Подготовка Sentiment Analysis")
-    root.geometry("520x190")
-    root.resizable(False, False)
-    root.protocol("WM_DELETE_WINDOW", lambda: None)
-
-    frame = ttk.Frame(root, padding=24)
-    frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Первоначальная настройка", font=("Segoe UI", 14, "bold")).pack(
-        anchor="w"
+    load_dotenv(BACKEND_DIR / ".env")
+    models_dir = app_data_dir / "models"
+    sentiment_model_path = models_dir / "rubert-base-cased-russian-sentiment"
+    os.environ.setdefault("SENTIMENT_MODEL_PATH", str(sentiment_model_path))
+    os.environ.setdefault(
+        "RECIPIENT_GLINER_MODEL_PATH",
+        str(models_dir / "gliner_multi-v2.1"),
     )
-    status = tk.StringVar(value="Подготовка загрузки моделей...")
-    ttk.Label(frame, textvariable=status, wraplength=460).pack(anchor="w", pady=(14, 12))
-    progress_bar = ttk.Progressbar(frame, mode="indeterminate")
-    progress_bar.pack(fill="x")
-    progress_bar.start(12)
-    ttk.Label(
-        frame,
-        text="Это требуется только при первом запуске. Не закрывайте приложение.",
-    ).pack(anchor="w", pady=(12, 0))
+    os.environ.setdefault("HF_HOME", str(models_dir / ".cache"))
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
 
-    events = Queue()
 
-    def report(message):
-        events.put(("progress", message))
+def run_server(port):
+    global LOCAL_SERVER
 
-    def download():
-        try:
-            ensure_models(paths, progress=report)
-            events.put(("done", None))
-        except Exception as error:
-            events.put(("error", error))
+    from config.wsgi import application
+    from waitress import create_server
 
-    threading.Thread(target=download, name="model-downloader", daemon=True).start()
-    result = {"error": None}
+    LOCAL_SERVER = create_server(application, host="127.0.0.1", port=port, threads=4)
+    LOCAL_SERVER.run()
 
-    def process_events():
-        try:
-            while True:
-                event, value = events.get_nowait()
-                if event == "progress":
-                    status.set(value)
-                elif event == "done":
-                    progress_bar.stop()
-                    root.destroy()
-                    return
-                elif event == "error":
-                    result["error"] = value
-                    progress_bar.stop()
-                    root.destroy()
-                    return
-        except Empty:
-            root.after(100, process_events)
 
-    root.after(100, process_events)
-    root.mainloop()
-
-    if result["error"]:
-        raise result["error"]
+def stop_server():
+    if LOCAL_SERVER is not None:
+        LOCAL_SERVER.close()
 
 
 def native_webview_available():
@@ -253,6 +275,7 @@ def open_in_browser(url, server_thread):
             server_thread.join(timeout=1)
     except KeyboardInterrupt:
         print("\nПриложение остановлено.")
+        stop_server()
 
 
 def main():
@@ -263,7 +286,7 @@ def main():
     app_data_dir.mkdir(parents=True, exist_ok=True)
     configure_standard_streams(app_data_dir)
     configure_logging(app_data_dir)
-    ensure_local_models(app_data_dir)
+    configure_model_paths(app_data_dir)
     prepare_django(app_data_dir)
     port = get_free_port()
     server_thread = threading.Thread(
@@ -276,28 +299,40 @@ def main():
     wait_for_server(port)
     url = f"http://127.0.0.1:{port}"
 
-    if "--browser" in sys.argv or not native_webview_available():
-        open_in_browser(url, server_thread)
-        return
-
     try:
-        import webview
-    except ImportError:
-        open_in_browser(url, server_thread)
-        return
+        if "--self-check" in sys.argv:
+            run_self_check(url)
+            return
 
-    try:
-        webview.create_window(
-            "Анализ тональности",
-            url,
-            width=1400,
-            height=900,
-            min_size=(960, 640),
-        )
-        webview.start()
-    except Exception as error:
-        print(f"Не удалось открыть отдельное окно: {error}")
-        open_in_browser(url, server_thread)
+        if "--browser" in sys.argv or not native_webview_available():
+            open_in_browser(url, server_thread)
+            return
+
+        try:
+            import webview
+        except ImportError:
+            open_in_browser(url, server_thread)
+            return
+
+        try:
+            webview.create_window(
+                "Анализ тональности",
+                url,
+                width=1400,
+                height=900,
+                min_size=(960, 640),
+            )
+            webview.start()
+        except Exception as error:
+            if IS_FROZEN and "--browser" not in sys.argv:
+                raise RuntimeError(
+                    "Не удалось открыть окно приложения. Проверьте установку WebView2 Runtime."
+                ) from error
+            print(f"Не удалось открыть отдельное окно: {error}")
+            open_in_browser(url, server_thread)
+    finally:
+        stop_server()
+        server_thread.join(timeout=5)
 
 
 def show_fatal_error(error):

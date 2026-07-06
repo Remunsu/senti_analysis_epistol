@@ -9,6 +9,12 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 
     steps:
       - name: Checkout
@@ -32,11 +38,69 @@ jobs:
 
       - name: Build installer
         shell: powershell
-        run: .\scripts\build_windows.ps1 -BasePython (Get-Command python).Source
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $version = "0.1.$env:GITHUB_RUN_NUMBER"
+          }
+          .\scripts\build_windows.ps1 -BasePython (Get-Command python).Source -Version $version
+
+      - name: Upload self-check diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: SentimentAnalysis-self-check-logs
+          path: .self-check-data/logs/
+          if-no-files-found: ignore
+
+      - name: Sign installer
+        if: env.WINDOWS_CERTIFICATE_BASE64 != ''
+        shell: powershell
+        run: |
+          $certificatePath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes(
+            $certificatePath,
+            [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64)
+          )
+          $signTool = Get-ChildItem `
+            "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signTool) { throw "signtool.exe was not found" }
+          $installer = Get-ChildItem "installer-dist\SentimentAnalysisSetup-*.exe" |
+            Select-Object -First 1
+          & $signTool.FullName sign /fd SHA256 /f $certificatePath `
+            /p $env:WINDOWS_CERTIFICATE_PASSWORD /tr http://timestamp.digicert.com `
+            /td SHA256 $installer.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Installer signing failed" }
+          $hash = Get-FileHash $installer.FullName -Algorithm SHA256
+          "$($hash.Hash.ToLower()) *$($installer.Name)" |
+            Set-Content "$($installer.FullName).sha256" -Encoding ascii
+          Remove-Item $certificatePath -Force
 
       - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
           name: SentimentAnalysis-Windows
-          path: installer-dist/SentimentAnalysisSetup.exe
+          path: |
+            installer-dist/SentimentAnalysisSetup-*.exe
+            installer-dist/SentimentAnalysisSetup-*.exe.sha256
           if-no-files-found: error
+
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $releaseFiles = Get-ChildItem "installer-dist\*" |
+            Select-Object -ExpandProperty FullName
+          & gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            & gh release upload $env:GITHUB_REF_NAME @releaseFiles --clobber
+          } else {
+            & gh release create $env:GITHUB_REF_NAME @releaseFiles `
+              --generate-notes --verify-tag
+          }
+          if ($LASTEXITCODE -ne 0) { throw "GitHub release creation failed" }
