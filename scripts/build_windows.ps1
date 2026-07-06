@@ -1,5 +1,6 @@
 param(
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [string]$BasePython = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +26,12 @@ if ($env:OS -ne "Windows_NT") {
 
 if (-not (Test-Path $Python)) {
     Write-Host "Создание окружения сборки на Python 3.12..."
-    Invoke-Checked "py" @("-3.12", "-m", "venv", $BuildVenv)
+    if ($BasePython) {
+        Invoke-Checked $BasePython @("-m", "venv", $BuildVenv)
+    }
+    else {
+        Invoke-Checked "py" @("-3.12", "-m", "venv", $BuildVenv)
+    }
 }
 
 Invoke-Checked $Python @("-c", "import sys; assert sys.version_info[:2] == (3, 12), 'Для сборки требуется Python 3.12'")

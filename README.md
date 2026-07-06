@@ -8,8 +8,6 @@
 - Node.js 20.19 или новее, нужен только для сборки frontend;
 - DjVuLibre с командой `ddjvu` в `PATH`, только если нужна загрузка DJVU.
 
-PostgreSQL, Redis и отдельный `qcluster` не нужны.
-
 ## Установка
 
 Создайте виртуальное окружение и установите Python-зависимости:
@@ -183,16 +181,3 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1 -SkipInstalle
 После установки пользователь запускает приложение одним ярлыком. При первом запуске появляется окно загрузки моделей; затем создаётся SQLite-база и открывается основной интерфейс. Для первоначальной загрузки требуется интернет. Созданная папка `data` не удаляется при обычном обновлении или переустановке приложения.
 
 При обычном запуске `manage.py` без launcher используется `backend/database.sqlite3` и `backend/media`. Путь можно переопределить переменной `APP_DATA_DIR`.
-
-## Необязательный PostgreSQL
-
-SQLite используется по умолчанию. Для временного запуска со старой PostgreSQL-базой установите `psycopg` и добавьте в `backend/.env`:
-
-```env
-DB_ENGINE=postgresql
-DB_NAME=
-DB_USER=
-DB_PASSWORD=
-DB_HOST=localhost
-DB_PORT=5432
-```
