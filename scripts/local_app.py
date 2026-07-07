@@ -1,5 +1,6 @@
 import importlib
 import importlib.util
+from contextlib import closing
 from datetime import datetime
 import logging
 from logging.handlers import RotatingFileHandler
@@ -209,8 +210,8 @@ def backup_sqlite_database(app_data_dir, keep=5):
     backup_path = backups_dir / f"database-{timestamp}.sqlite3"
     try:
         with (
-            sqlite3.connect(database_path) as source_connection,
-            sqlite3.connect(backup_path) as backup_connection,
+            closing(sqlite3.connect(database_path)) as source_connection,
+            closing(sqlite3.connect(backup_path)) as backup_connection,
         ):
             source_connection.backup(backup_connection)
     except Exception:
