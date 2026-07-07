@@ -18,7 +18,9 @@ from .api import (
 from .services.sentiment_analyzer import get_model_display_name, map_prediction_label
 from .services.model_manager import (
     MIN_MODEL_WEIGHT_SIZE,
+    DOWNLOAD_ATTEMPTS,
     SENTIMENT_REVISION,
+    download_snapshot,
     ensure_free_space,
     ensure_gliner_model,
     ensure_sentiment_model,
@@ -360,7 +362,13 @@ class ModelManagerTests(SimpleTestCase):
         with TemporaryDirectory() as tmp_dir:
             model_path = Path(tmp_dir) / "sentiment"
 
-            def fake_download(repository, revision, destination, allow_patterns):
+            def fake_download(
+                repository,
+                revision,
+                destination,
+                allow_patterns,
+                readiness_check,
+            ):
                 self.assertEqual(revision, SENTIMENT_REVISION)
                 self.assertIn("model.safetensors", allow_patterns)
                 self.assertNotIn("pytorch_model.bin", allow_patterns)
@@ -369,6 +377,7 @@ class ModelManagerTests(SimpleTestCase):
                 (destination / "vocab.txt").write_text("token", encoding="utf-8")
                 with (destination / "model.safetensors").open("wb") as weight_file:
                     weight_file.truncate(MIN_MODEL_WEIGHT_SIZE)
+                self.assertTrue(readiness_check(destination))
 
             with (
                 patch("corpora.services.model_manager.ensure_free_space"),
@@ -393,6 +402,26 @@ class ModelManagerTests(SimpleTestCase):
                 self.assertEqual(ensure_gliner_model(model_path), snapshot_path)
 
             download.assert_not_called()
+
+    def test_incomplete_snapshot_is_retried(self):
+        with TemporaryDirectory() as tmp_dir:
+            destination = Path(tmp_dir) / "model"
+
+            with (
+                patch("huggingface_hub.snapshot_download") as snapshot_download,
+                patch("corpora.services.model_manager.time.sleep"),
+                patch("corpora.services.model_manager.logger.warning"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "неполную локальную копию"):
+                    download_snapshot(
+                        repository="example/model",
+                        revision="revision",
+                        destination=destination,
+                        allow_patterns=("model.safetensors",),
+                        readiness_check=lambda path: False,
+                    )
+
+            self.assertEqual(snapshot_download.call_count, DOWNLOAD_ATTEMPTS)
 
 
 class RecipientExtractorTests(SimpleTestCase):

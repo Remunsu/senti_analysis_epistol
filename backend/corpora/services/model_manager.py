@@ -20,7 +20,7 @@ MODEL_WEIGHTS = ("model.safetensors", "model-*.safetensors")
 MIN_MODEL_WEIGHT_SIZE = 10 * 1024 * 1024
 SENTIMENT_REQUIRED_SPACE = 2 * 1024 * 1024 * 1024
 GLINER_REQUIRED_SPACE = 3 * 1024 * 1024 * 1024
-DOWNLOAD_ATTEMPTS = 3
+DOWNLOAD_ATTEMPTS = 5
 
 SENTIMENT_DOWNLOAD_FILES = (
     "config.json",
@@ -65,6 +65,7 @@ def ensure_sentiment_model(model_path: Path) -> Path:
             revision=SENTIMENT_REVISION,
             destination=model_path,
             allow_patterns=SENTIMENT_DOWNLOAD_FILES,
+            readiness_check=sentiment_model_is_ready,
         )
 
         if not sentiment_model_is_ready(model_path):
@@ -97,6 +98,7 @@ def ensure_gliner_model(model_path: Path) -> Path:
                 revision=GLINER_REVISION,
                 destination=destination,
                 allow_patterns=GLINER_DOWNLOAD_FILES,
+                readiness_check=gliner_model_files_are_ready,
             )
 
         if not has_tokenizer(destination):
@@ -108,7 +110,13 @@ def ensure_gliner_model(model_path: Path) -> Path:
     return destination
 
 
-def download_snapshot(repository, revision, destination, allow_patterns):
+def download_snapshot(
+    repository,
+    revision,
+    destination,
+    allow_patterns,
+    readiness_check=None,
+):
     configure_huggingface_environment(destination.parent)
     from huggingface_hub import snapshot_download
 
@@ -119,8 +127,13 @@ def download_snapshot(repository, revision, destination, allow_patterns):
             local_dir=destination,
             token=os.getenv("HF_TOKEN") or None,
             allow_patterns=list(allow_patterns),
-            max_workers=2,
+            max_workers=1,
         )
+
+        if readiness_check and not readiness_check(destination):
+            raise RuntimeError(
+                f"Hugging Face вернул неполную локальную копию {repository}"
+            )
 
     run_with_retries(download, repository)
 
@@ -170,7 +183,7 @@ def configure_huggingface_environment(models_dir):
     cache_dir.mkdir(parents=True, exist_ok=True)
     os.environ["HF_HOME"] = str(cache_dir)
     os.environ["HF_HUB_DISABLE_XET"] = "1"
-    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "300")
     os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
 
